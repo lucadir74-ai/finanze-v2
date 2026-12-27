@@ -180,8 +180,8 @@ input.big{font-size:2rem}
 <div id="app"></div>
 <noscript>Per usare Finanze serve JavaScript attivo.</noscript>
 <script type="module">
-import { html, render, useState, useEffect, useMemo } from 'https://cdn.jsdelivr.net/npm/htm@3.1.1/preact/standalone.module.js';
-import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+import { html, render, useState, useEffect, useMemo } from './vendor/htm-preact-3.1.1.js';
+import { createClient } from './vendor/supabase-2.121.0.js';
 
 // ====================================================================
 //  CONFIGURAZIONE: incolla qui i due valori presi da Supabase
@@ -193,7 +193,12 @@ const SUPABASE_ANON_KEY = 'sb_publishable_dkd-ZmZt8LkvFx86VWTgmQ_D8QFJewS';
 // ====================================================================
 
 const CONFIGURED = /^https:\/\//.test(SUPABASE_URL) && SUPABASE_ANON_KEY.length > 30;
-const sb = CONFIGURED ? createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { db: { schema: 'finanze' }, auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, storageKey: 'finanze-auth' } }) : null;
+// Con rete debole le richieste non devono restare appese: dopo 45 secondi si riprova più tardi
+const netFetch = (url, o = {}) => fetch(url, o.signal || !AbortSignal.timeout ? o : { ...o, signal: AbortSignal.timeout(45000) });
+const sb = CONFIGURED ? createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { db: { schema: 'finanze' }, global: { fetch: netFetch }, auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, storageKey: 'finanze-auth' } }) : null;
+
+// ---------- uso offline: file dell'app salvati sul dispositivo (sw.js) ----------
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(e => console.warn('Uso offline non disponibile:', e));
 
 // ---------- iOS: tastiera e viewport ----------
 const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -228,6 +233,7 @@ const fmtIn = v => (v === null || v === undefined || v === '') ? '' : String(v).
 const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : 'id' + Date.now().toString(36) + Math.random().toString(36).slice(2));
 const lsGet = k => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : null; } catch { return null; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } };
+const isNetErr = e => !navigator.onLine || /fetch|network|load failed|timed? ?out|abort/i.test((e?.name || '') + ' ' + (e?.message || e));
 const live = o => Object.values(o || {}).filter(x => !x.deleted);
 const bySort = (a, b) => (a.sort ?? 0) - (b.sort ?? 0) || String(a.name).localeCompare(String(b.name), 'it');
 const COLORS = ['#1B7A51','#2F6FB3','#C8661B','#94650F','#8A3FA0','#B0392F','#23857F','#5B6B2E','#C04A7A','#4B5563'];
@@ -401,8 +407,19 @@ function createStore(uid) {
   const st = { loaded: false, syncing: false, flushing: false, error: null, online: navigator.onLine, lastPull: 0, cacheOk: true, version: 0 };
   const subs = new Set();
   const emit = () => { st.version++; subs.forEach(f => f()); };
-  const persist = () => { const a = lsSet(kC, data), b = lsSet(kQ, queue); st.cacheOk = a && b; };
-  const enqueue = (table, id, row) => { queue = queue.filter(q => !(q.table === table && q.id === id)); queue.push({ table, id, row }); };
+  // prima la coda: se lo spazio finisce, le modifiche non inviate hanno la precedenza
+  const persist = () => { const b = lsSet(kQ, queue), a = lsSet(kC, data); st.cacheOk = a && b; };
+  let touched = null; // durante uno scaricamento: tutte le modifiche locali da rimettere sopra ai dati del server
+  const enqueue = (table, id, row) => { const q = { table, id, row }; queue = queue.filter(q => !(q.table === table && q.id === id)); queue.push(q); touched?.push(q); };
+  // Senza sessione valida le richieste partirebbero come utente anonimo e tornerebbero vuote:
+  // meglio fermarsi, altrimenti la copia locale verrebbe sostituita con niente.
+  async function authed() {
+    if (!navigator.onLine) throw new Error('sei offline');
+    const { data: { session }, error } = await sb.auth.getSession();
+    if (session?.user?.id !== uid) throw error || new Error('sessione scaduta, esci e accedi di nuovo');
+  }
+  // Rete assente (anche quando il dispositivo si crede connesso): non è un errore, si riprova da soli
+  const fail = (e, msg) => { if (isNetErr(e)) { st.online = false; st.error = null; } else st.error = msg; };
   let noTaxCols = false;
   let stopped = false, timer = null; const schedule = () => { clearTimeout(timer); timer = setTimeout(flush, 350); };
 
@@ -414,7 +431,9 @@ function createStore(uid) {
   const upsert = (table, row) => upsertMany(table, [row]);
   function setSettings(patch) {
     data.settings = { ...data.settings, ...patch };
-    enqueue('settings', 'settings', { data: data.settings }); persist(); emit(); schedule();
+    // si invia solo ciò che è cambiato: una modifica fatta offline non deve cancellare quelle di altri dispositivi
+    const old = queue.find(q => q.table === 'settings');
+    enqueue('settings', 'settings', { data: data.settings, patch: old && !old.row.patch ? null : { ...old?.row.patch, ...patch } }); persist(); emit(); schedule();
   }
 
   async function flush() {
@@ -422,10 +441,18 @@ function createStore(uid) {
     st.flushing = true; emit();
     try {
       while (queue.length) {
+        await authed();
         const first = queue[0];
         if (first.table === 'settings') {
-          const { error } = await sb.from('settings').upsert({ user_id: uid, data: first.row.data }, { onConflict: 'user_id' });
+          let body = first.row.data;
+          if (first.row.patch) {
+            const { data: cur, error } = await sb.from('settings').select('data').eq('user_id', uid).maybeSingle();
+            if (error) throw error;
+            body = { ...cur?.data, ...first.row.patch };
+          }
+          const { error } = await sb.from('settings').upsert({ user_id: uid, data: body }, { onConflict: 'user_id' });
           if (error) throw error;
+          if (queue.includes(first)) data.settings = body;
           queue = queue.filter(q => q !== first);
         } else {
           const batch = [];
@@ -438,15 +465,16 @@ function createStore(uid) {
         }
         persist(); emit();
       }
-      st.error = null;
+      st.error = null; st.online = true;
     } catch (e) {
-      st.error = navigator.onLine ? 'Salvataggio sul server non riuscito: ' + (e.message || e) + '. I dati restano sul dispositivo e verranno inviati al prossimo tentativo.' : null;
+      fail(e, 'Salvataggio sul server non riuscito: ' + (e.message || e) + '. I dati restano sul dispositivo e verranno inviati al prossimo tentativo.');
     } finally { st.flushing = false; persist(); emit(); }
   }
 
   async function fetchAll(table) {
     let out = [], from = 0; const size = 1000;
     for (;;) {
+      await authed();
       const { data: rows, error } = await sb.from(table).select('*').eq('user_id', uid).order('id').range(from, from + size - 1);
       if (error) throw error;
       out = out.concat(rows); if (rows.length < size) break; from += size;
@@ -456,6 +484,7 @@ function createStore(uid) {
   // Condivisioni: lette sempre dal server (niente coda offline), copia locale solo per mostrarle offline
   async function loadShares() {
     if (!sb) return;
+    try { await authed(); } catch { return; }
     const { data: rows, error } = await sb.from('shares').select('*').order('created_at');
     if (error) { if (/shares|schema cache|does not exist/i.test(error.message || '')) { shares = []; lsSet(kSh, shares); emit(); } return; }
     shares = rows || []; lsSet(kSh, shares); emit();
@@ -464,28 +493,30 @@ function createStore(uid) {
   // Prestiti condivisi creati dall'altra persona (la regola del database mostra solo quelli delle condivisioni attive)
   async function loadOtherLoans() {
     if (!sb) return;
+    try { await authed(); } catch { return; }
     const { data: rows, error } = await sb.from('loans').select('*').neq('user_id', uid).eq('deleted', false);
     if (error) return;
     otherLoans = rows || []; lsSet(kOL, otherLoans); emit();
   }
   async function pull() {
-    if (!sb || st.syncing) return;
-    st.syncing = true; emit();
-    const started = new Date(Date.now() - 2000).toISOString();
+    if (!sb || st.syncing) return false;
+    let ok = false;
+    st.syncing = true; touched = queue.slice(); emit();
     try {
       const fresh = emptyData();
       for (const t of TABLES) for (const r of await fetchAll(t)) fresh[t][r.id] = r;
-      const { data: s, error } = await sb.from('settings').select('data').maybeSingle();
+      await authed();
+      const { data: s, error } = await sb.from('settings').select('data').eq('user_id', uid).maybeSingle();
       if (error) throw error;
       fresh.settings = s?.data || {};
-      // modifiche fatte durante lo scaricamento: vincono quelle locali
-      for (const t of TABLES) for (const r of Object.values(data[t])) if (r.updated_at && r.updated_at >= started) fresh[t][r.id] = r;
-      for (const q of queue) { if (q.table === 'settings') fresh.settings = q.row.data; else fresh[q.table][q.id] = q.row; }
-      data = fresh; st.loaded = true; st.error = null; st.lastPull = Date.now(); persist();
+      // modifiche in coda, o fatte e inviate durante lo scaricamento: vincono quelle locali
+      for (const q of touched) { if (q.table === 'settings') fresh.settings = q.row.patch ? { ...fresh.settings, ...q.row.patch } : q.row.data; else fresh[q.table][q.id] = q.row; }
+      data = fresh; ok = true; st.loaded = true; st.online = true; st.error = null; st.lastPull = Date.now(); persist();
     } catch (e) {
-      st.error = 'Non riesco a scaricare i dati dal server (' + (e.message || e) + '). Stai vedendo la copia salvata su questo dispositivo.';
-    } finally { st.syncing = false; emit(); }
-    flush(); loadShares().catch(() => {});
+      fail(e, 'Non riesco a scaricare i dati dal server (' + (e.message || e) + '). Stai vedendo la copia salvata su questo dispositivo.');
+    } finally { st.syncing = false; touched = null; emit(); }
+    if (ok || st.online) { flush(); loadShares().catch(() => {}); }
+    return ok;
   }
 
   function applyRecurring() {
@@ -511,27 +542,30 @@ function createStore(uid) {
     const d = todayIso();
     if (!force && lsGet(kS) === d) return true;
     if (!force && !Object.keys(data.transactions).length) return true;
+    await authed();
     const { error } = await sb.from('snapshots').insert({ user_id: uid, data: exportObj() });
     if (error) throw error;
     lsSet(kS, d); return true;
   }
 
-  const onOnline = () => { st.online = true; emit(); flush(); if (Date.now() - st.lastPull > 60000) pull(); };
+  const onOnline = () => { st.online = true; emit(); if (Date.now() - st.lastPull > 60000) sync(); else flush(); };
   const onOffline = () => { st.online = false; emit(); };
-  const onVis = () => { if (document.visibilityState === 'visible') { if (Date.now() - st.lastPull > 60000) pull().then(afterLoad); else flush(); } };
+  const onVis = () => { if (document.visibilityState === 'visible') { if (!st.online || Date.now() - st.lastPull > 60000) sync(); else flush(); } };
   let iv = null;
   async function afterLoad() { if (st.loaded) { applyRecurring(); try { await snapshot(false); } catch {} } }
+  // ricorrenti e copie automatiche solo dopo aver visto i dati aggiornati del server
+  const sync = () => pull().then(ok => { if (ok && !stopped) return afterLoad(); });
 
   return {
     get data() { return data; }, uid, st, get pending() { return queue.length; }, get shares() { return shares; }, loadShares, get otherLoans() { return otherLoans; }, loadOtherLoans,
     subscribe(f) { subs.add(f); return () => subs.delete(f); },
-    upsert, upsertMany, setSettings, flush, pull, applyRecurring, exportObj, snapshot,
+    upsert, upsertMany, setSettings, flush, pull, sync, authed, applyRecurring, exportObj, snapshot,
     start() {
       stopped = false;
       navigator.storage?.persist?.().catch(() => {});
       addEventListener('online', onOnline); addEventListener('offline', onOffline); document.addEventListener('visibilitychange', onVis);
-      iv = setInterval(() => { if (queue.length) flush(); }, 30000);
-      pull().then(afterLoad);
+      iv = setInterval(() => { if (!st.online) { if (navigator.onLine) sync(); } else if (queue.length) flush(); }, 30000);
+      sync();
     },
     stop() { stopped = true; clearTimeout(timer); removeEventListener('online', onOnline); removeEventListener('offline', onOffline); document.removeEventListener('visibilitychange', onVis); clearInterval(iv); },
   };
@@ -653,6 +687,7 @@ function Sheet({ title, onClose, children }) {
 function SyncPill({ store }) {
   const st = store.st, n = store.pending;
   if (st.error) return html`<button class="pill err" onClick=${() => alert(st.error)}>Non salvato, tocca</button>`;
+  if (!st.online && !st.cacheOk) return html`<button class="pill err" onClick=${() => alert('La memoria del dispositivo è piena: le ultime modifiche potrebbero andare perse se chiudi l’app prima di tornare online.')}>Memoria piena, tocca</button>`;
   if (!st.online) return html`<span class="pill warn">${n ? `Offline, ${n} da inviare` : 'Offline'}</span>`;
   if (n || st.flushing) return html`<span class="pill">Salvataggio…</span>`;
   if (st.syncing) return html`<span class="pill">Aggiornamento…</span>`;
@@ -1121,14 +1156,14 @@ function Trash({ store, onClose }) {
 // ---------- copie automatiche ----------
 function Snapshots({ store, onClose }) {
   const [list, setList] = useState(null), [err, setErr] = useState(''), [busy, setBusy] = useState(false);
-  const refresh = async () => { const { data, error } = await sb.from('snapshots').select('id,created_at').order('created_at', { ascending: false }).limit(30); if (error) setErr(error.message); else setList(data); };
+  const refresh = async () => { if (!navigator.onLine) return setErr('Sei offline: le copie automatiche sono sul server e servono la connessione. Puoi comunque usare “Esporta backup”.'); setErr(''); const { data, error } = await sb.from('snapshots').select('id,created_at').order('created_at', { ascending: false }).limit(30); if (error) setErr(error.message); else setList(data); };
   useEffect(() => { refresh(); }, []);
   const dl = async s => { setBusy(true); const { data, error } = await sb.from('snapshots').select('data').eq('id', s.id).single(); setBusy(false); if (error) return alert('Download non riuscito: ' + error.message); shareOrDownload(data.data, 'finanze-copia-' + s.created_at.slice(0, 10) + '.json'); };
   const now = async () => { setBusy(true); try { await store.snapshot(true); await refresh(); } catch (e) { alert('Copia non riuscita: ' + e.message); } setBusy(false); };
   return html`<${Sheet} title="Copie automatiche" onClose=${onClose}>
     <p class="hint">Ogni giorno in cui apri l’app viene salvata sul server una copia completa dei tuoi dati. Restano le ultime 30. Per ripristinarne una, scaricala e poi usa “Importa backup”.</p>
     ${err && html`<div class="err">${err}</div>`}
-    ${list === null ? html`<p class="hint">Caricamento…</p>` : list.length === 0 ? html`<div class="empty" style="margin-top:10px">Nessuna copia ancora.</div>`
+    ${list === null ? (err ? null : html`<p class="hint">Caricamento…</p>`) : list.length === 0 ? html`<div class="empty" style="margin-top:10px">Nessuna copia ancora.</div>`
       : html`<div class="list" style="margin-top:10px">${list.map(s => html`<button class="row" disabled=${busy} onClick=${() => dl(s)}><div class="mid"><div class="t">${new Date(s.created_at).toLocaleString('it-IT', { dateStyle: 'medium', timeStyle: 'short' })}</div></div><span class="mut">Scarica</span></button>`)}</div>`}
     <button class="btn sec2" disabled=${busy} onClick=${now}>Crea una copia adesso</button>
   <//>`;
@@ -1518,7 +1553,10 @@ function Settings({ store, user, open, goTab }) {
   const [pct, setPct] = useState(fmtIn(s.pos_pct ?? '')), [fix, setFix] = useState(fmtIn(s.pos_fixed ?? '')), [msg, setMsg] = useState('');
   const savePos = () => { const p = pct.trim() === '' ? null : parseAmt(pct), f = fix.trim() === '' ? null : parseAmt(fix); if (Number.isNaN(p) || Number.isNaN(f)) return setMsg('Valori non validi.'); store.setSettings({ pos_pct: p, pos_fixed: f }); setMsg('Salvato.'); setTimeout(() => setMsg(''), 2000); };
   const onImport = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const j = await readFileJson(f); if (!confirm('Importare questo backup? I dati già presenti non vengono cancellati; se reimporti lo stesso file non si creano doppioni.')) return; alert(importJson(store, j)); store.applyRecurring(); store.snapshot(true).catch(() => {}); } catch (er) { alert(er.message); } };
-  const logout = async () => { if (store.pending && !confirm(`Ci sono ${store.pending} modifiche non ancora inviate al server. Restano su questo dispositivo e verranno inviate al prossimo accesso. Uscire comunque?`)) return; await sb.auth.signOut(); };
+  const logout = async () => { if (store.pending && !confirm(`Ci sono ${store.pending} modifiche non ancora inviate al server. Restano su questo dispositivo e verranno inviate al prossimo accesso. Uscire comunque?`)) return;
+    if (!navigator.onLine && !confirm('Sei offline: per accedere di nuovo servirà la connessione a internet. Uscire comunque?')) return;
+    const { error } = navigator.onLine ? await sb.auth.signOut() : { error: true };
+    if (error) { try { localStorage.removeItem('finanze-auth'); } catch {} location.reload(); } };
   const nAcc = live(store.data.accounts).length, nCat = live(store.data.categories).length;
   return html`<div>
     <div class="sec">Personalizza</div>
@@ -1533,7 +1571,7 @@ function Settings({ store, user, open, goTab }) {
       <button class="setrow" onClick=${() => open('snapshots')}><span>Copie automatiche</span><small>›</small></button>
       <button class="setrow" onClick=${() => open('trash')}><span>Cestino</span><small>›</small></button></div>
     <div class="sec">Account</div>
-    <div class="card"><div>${user.email}</div><p class="hint">I dati sono salvati sul server e protetti dal tuo account: li ritrovi su qualsiasi dispositivo.</p><button class="btn danger" onClick=${logout}>Esci</button><button class="linkbtn" style="margin-top:14px" onClick=${() => open('deleteacc')}>Elimina account e dati</button></div>
+    <div class="card"><div>${user.email}</div><p class="hint">I dati sono salvati sul server e protetti dal tuo account: li ritrovi su qualsiasi dispositivo. L’app funziona anche senza connessione: le modifiche restano su questo dispositivo e vengono inviate appena torni online.</p><button class="btn danger" onClick=${logout}>Esci</button><button class="linkbtn" style="margin-top:14px" onClick=${() => open('deleteacc')}>Elimina account e dati</button></div>
   </div>`;
 }
 
@@ -1550,7 +1588,7 @@ function DeleteAccount({ store, user, onClose }) {
     store.stop();
     const { error } = await sb.rpc('delete_my_account');
     if (error) { setBusy(false); store.start(); return setErr('Eliminazione non riuscita: ' + (error.message || error) + '. Il tuo account e i dati sono ancora al loro posto.'); }
-    for (const k of ['fz2:cache:', 'fz2:queue:', 'fz2:snap:', 'fz2:shares:']) { try { localStorage.removeItem(k + user.id); } catch {} }
+    for (const k of ['fz2:cache:', 'fz2:queue:', 'fz2:snap:', 'fz2:shares:', 'fz2:oloans:', 'fz2:oshare:', 'fz2:oloanmv:']) { try { localStorage.removeItem(k + user.id); } catch {} }
     try { await sb.auth.signOut({ scope: 'local' }); } catch {}
     try { localStorage.removeItem('finanze-auth'); } catch {}
     alert('Account eliminato. Tutti i tuoi dati sono stati cancellati dal server e da questo dispositivo.');
@@ -1734,7 +1772,8 @@ function Shared({ store, user, openTx }) {
   const incoming = all.filter(x => x.status === 'pending' && x.owner_id !== uid);
   const outgoing = all.filter(x => x.status === 'pending' && x.owner_id === uid);
   const [sel, setSel] = useState(''), cur = act.find(x => x.id === sel) || act[0];
-  const [other, setOther] = useState({}), [loading, setLoading] = useState(false), [err, setErr] = useState('');
+  const kOS = 'fz2:oshare:' + uid;
+  const [other, setOther] = useState(() => lsGet(kOS) || {}), [loading, setLoading] = useState(false), [err, setErr] = useState('');
   const [ym, setYm] = useState(ymOf(todayIso())), [mode, setMode] = useState('month');
   const [inviting, setInviting] = useState(false), [accName, setAccName] = useState(d.settings.share_name || '');
   const year = ym.slice(0, 4);
@@ -1742,27 +1781,30 @@ function Shared({ store, user, openTx }) {
   const load = async () => {
     if (!cur || !sb) return; setLoading(true); setErr('');
     try {
+      await store.authed();
       let out = [], from = 0;
       for (;;) {
         const { data: rows, error } = await sb.from('transactions').select('id,user_id,date,kind,amount,note,share_cat').eq('share_id', cur.id).neq('user_id', uid).eq('deleted', false).eq('kind', 'expense').order('id').range(from, from + 999);
         if (error) throw error;
         out = out.concat(rows); if (rows.length < 1000) break; from += 1000;
       }
-      setOther(o => ({ ...o, [cur.id]: out }));
-    } catch (e) { setErr('Non riesco a scaricare le spese di ' + partnerName(cur, uid) + (navigator.onLine ? ': ' + (e.message || e) : ': sei offline.')); }
+      setOther(o => { const n = { ...o, [cur.id]: out }; lsSet(kOS, n); return n; });
+    } catch (e) { setErr(isNetErr(e) ? 'Sei offline: le spese di ' + partnerName(cur, uid) + (other[cur.id] ? ' sono quelle dell’ultimo aggiornamento.' : ' si vedranno quando torni online.') : 'Non riesco a scaricare le spese di ' + partnerName(cur, uid) + ': ' + (e.message || e)); }
     setLoading(false);
   };
-  useEffect(() => { load(); }, [cur?.id]);
+  useEffect(() => { load(); }, [cur?.id, store.st.online]);
   const refresh = async () => { await store.loadShares(); load(); };
 
   const accept = async s => {
     const n = accName.trim(); if (!n) return alert('Scrivi il tuo nome, così l’altra persona sa chi sei.');
+    if (!navigator.onLine) return alert('Serve la connessione a internet.');
     const { error } = await sb.rpc('accept_share', { p_id: s.id, p_name: n });
     if (error) return alert('Non riesco ad accettare: ' + (error.message || error));
     if (d.settings.share_name !== n) store.setSettings({ share_name: n });
     store.loadShares();
   };
   const remove = async (s, msg) => {
+    if (!navigator.onLine) return alert('Serve la connessione a internet.');
     if (!confirm(msg)) return;
     const { error } = await sb.from('shares').delete().eq('id', s.id);
     if (error) return alert('Operazione non riuscita: ' + (error.message || error));
@@ -1933,24 +1975,25 @@ function LoanMoveForm({ store, v, onClose }) {
 // ---------- prestiti: scheda ----------
 function Loans({ store, user, openSheet, openTx }) {
   const uid = user.id, d = store.data;
-  const [sel, setSel] = useState(''), [other, setOther] = useState(null), [loading, setLoading] = useState(false), [err, setErr] = useState(''), [showClosed, setShowClosed] = useState(false);
+  const [sel, setSel] = useState(''), [other, setOther] = useState(() => lsGet('fz2:oloanmv:' + uid)), [loading, setLoading] = useState(false), [err, setErr] = useState(''), [showClosed, setShowClosed] = useState(false);
   const loans = allLoans(store);
   const sharedIds = loans.filter(l => l.share_id).map(l => l.id).sort().join(',');
   const load = async () => {
     if (!sb || !sharedIds) { setOther([]); return; }
     setLoading(true); setErr('');
     try {
+      await store.authed();
       let out = [], from = 0;
       for (;;) {
         const { data: rows, error } = await sb.from('transactions').select('id,user_id,date,kind,amount,note,share_cat,loan_id,loan_amt,loan_ref,category_id,account_id,updated_at').in('loan_id', sharedIds.split(',')).neq('user_id', uid).eq('deleted', false).order('id').range(from, from + 999);
         if (error) throw error;
         out = out.concat(rows); if (rows.length < 1000) break; from += 1000;
       }
-      setOther(out);
-    } catch (e) { setErr('Non riesco a scaricare i movimenti dei prestiti condivisi' + (navigator.onLine ? ': ' + (e.message || e) : ': sei offline.') + ' I residui possono non essere aggiornati.'); }
+      setOther(out); lsSet('fz2:oloanmv:' + uid, out);
+    } catch (e) { setErr((isNetErr(e) ? 'Sei offline: i movimenti dell’altra persona nei prestiti condivisi sono quelli dell’ultimo aggiornamento.' : 'Non riesco a scaricare i movimenti dei prestiti condivisi: ' + (e.message || e) + '.') + ' I residui possono non essere aggiornati.'); }
     setLoading(false);
   };
-  useEffect(() => { load(); }, [sharedIds]);
+  useEffect(() => { load(); }, [sharedIds, store.st.online]);
   const refresh = async () => { await store.loadShares(); await store.loadOtherLoans(); load(); };
 
   const movesOf = l => [...live(d.transactions).filter(t => t.loan_id === l.id).map(t => ({ ...t, mine: true })), ...(other || []).filter(t => t.loan_id === l.id).map(t => ({ ...t, mine: false }))];
@@ -2019,7 +2062,7 @@ function Main({ user }) {
   const [tab, setTab] = useState('mov'), [sheet, setSheet] = useState(null), [movInit, setMovInit] = useState(null);
   const goMov = f => { setMovInit({ ...f, n: Date.now() }); setTab('mov'); window.scrollTo(0, 0); };
   const d = store.data, st = store.st, hasAcc = live(d.accounts).length > 0;
-  if (!hasAcc && !st.loaded) return html`<div class="center"><p class="brand">Finanze</p><p class="mut">${st.error || 'Caricamento dei tuoi dati…'}</p>${st.error && html`<button class="btn" onClick=${() => store.pull()}>Riprova</button>`}</div>`;
+  if (!hasAcc && !st.loaded) return html`<div class="center"><p class="brand">Finanze</p><p class="mut">${st.error || (st.online ? 'Caricamento dei tuoi dati…' : 'Sei offline e su questo dispositivo non c’è ancora una copia dei tuoi dati: collegati a internet almeno una volta.')}</p>${(st.error || !st.online) && html`<button class="btn" onClick=${() => store.sync()}>Riprova</button>`}</div>`;
   if (!hasAcc) return html`<${Welcome} store=${store} />`;
   const close = () => setSheet(null);
   if (d.settings.guide === 'show') return html`<${Guide} store=${store} onDone=${k => { store.setSettings({ guide: 'done' }); if (k === 'taxprofile') { setTab('tax'); setSheet({ k }); } window.scrollTo(0, 0); }} />`;
@@ -2087,12 +2130,15 @@ function NewPassword({ onDone }) {
     ${err && html`<div class="err" role="alert">${err}</div>`}<button class="btn" disabled=${busy}>Salva password</button></form>`;
 }
 
+// Offline la sessione scade dopo circa un'ora e non si può rinnovare, ma resta salvata: finché c'è, l'utente
+// può usare la copia locale. Se il server la rifiuta davvero, supabase-js la cancella e si torna all'accesso.
+const storedSession = () => { const s = lsGet('finanze-auth'); return s?.user?.id ? s : null; };
 function App() {
-  const [session, setSession] = useState(undefined), [recovery, setRecovery] = useState(false);
+  const [session, setSession] = useState(() => storedSession() || undefined), [recovery, setRecovery] = useState(false);
   useEffect(() => {
     if (!sb) return;
-    sb.auth.getSession().then(({ data }) => setSession(data.session));
-    const { data: { subscription } } = sb.auth.onAuthStateChange((ev, s) => { if (ev === 'PASSWORD_RECOVERY') setRecovery(true); setSession(s); });
+    sb.auth.getSession().then(({ data }) => setSession(data.session || storedSession()));
+    const { data: { subscription } } = sb.auth.onAuthStateChange((ev, s) => { if (ev === 'PASSWORD_RECOVERY') setRecovery(true); setSession(s || (ev === 'SIGNED_OUT' ? null : storedSession())); });
     return () => subscription.unsubscribe();
   }, []);
   if (!CONFIGURED) return html`<div class="center"><p class="brand">Finanze</p><p>L’app non è ancora collegata al database. Inserisci Project URL e chiave anon di Supabase in cima allo script di <b>index.html</b>.</p></div>`;
