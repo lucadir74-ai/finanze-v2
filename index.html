@@ -850,7 +850,7 @@ function TxForm({ store, tx, onClose }) {
       <p class="hint">Esempio: a giugno 2026 il saldo è per i redditi 2025, gli acconti per i redditi 2026. Se una parte è stata compensata con crediti, scrivi solo quanto è uscito dal conto e aggiungi il resto in Tasse → totali.</p>`}
     ${kind === 'expense' && html`<${GroupPick} store=${store} value=${group} onChange=${setGroup} />
       ${projMe && html`<${PartsEditor} p=${proj} draft=${draft} setDraft=${setDraft} amount=${a} />
-        <p class="hint">Chi partecipa al progetto con la sua app vede importo, data, voce e nota di questa spesa, non il conto.</p>`}`}
+        <p class="hint">Chi partecipa con la sua app vede importo, data, voce e nota di questa spesa, non il conto.</p>`}`}
     ${kind === 'expense' && borrowLoans.length > 0 && html`<label class="check"><input type="checkbox" checked=${useLoan} onChange=${e => { setUseLoan(e.target.checked); if (!loanId) setLoanId(borrowLoans[0].id); }} />Usa per restituire un prestito</label>
       ${useLoan && html`${borrowLoans.length > 1 ? html`<label class="f"><span>Prestito</span><select class="i" value=${loanId} onChange=${e => setLoanId(e.target.value)}>${borrowLoans.map(l => html`<option value=${l.id}>${l.name}, con ${loanWho(l, store)}</option>`)}</select></label>`
           : html`<p class="hint">Prestito: ${borrowLoans[0].name}, con ${loanWho(borrowLoans[0], store)}</p>`}
@@ -1607,7 +1607,7 @@ function Settings({ store, user, open, goTab }) {
   const nAcc = live(store.data.accounts).length, nCat = live(store.data.categories).length;
   return html`<div>
     <div class="sec">Personalizza</div>
-    <div><button class="setrow" onClick=${() => open('accounts')}><span>Conti</span><small>${nAcc} ›</small></button><button class="setrow" onClick=${() => open('categories')}><span>Voci di entrata e uscita</span><small>${nCat} ›</small></button><button class="setrow" onClick=${() => open('taxprofile')}><span>Profilo fiscale</span><small>›</small></button><button class="setrow" onClick=${() => goTab('shared')}><span>Spese condivise e progetti</span><small>${activeShares(store).length ? activeShares(store).map(x => partnerName(x, user.id)).join(', ') + ' ›' : '›'}</small></button><button class="setrow" onClick=${() => goTab('loans')}><span>Prestiti</span><small>${allLoans(store).filter(l => !l.closed).length ? allLoans(store).filter(l => !l.closed).length + ' aperti ›' : '›'}</small></button><button class="setrow" onClick=${() => { store.setSettings({ guide: 'show' }); window.scrollTo(0, 0); }}><span>Guida iniziale</span><small>rivedi ›</small></button></div>
+    <div><button class="setrow" onClick=${() => open('accounts')}><span>Conti</span><small>${nAcc} ›</small></button><button class="setrow" onClick=${() => open('categories')}><span>Voci di entrata e uscita</span><small>${nCat} ›</small></button><button class="setrow" onClick=${() => open('taxprofile')}><span>Profilo fiscale</span><small>›</small></button><button class="setrow" onClick=${() => goTab('shared')}><span>Spese condivise</span><small>${activeShares(store).length ? activeShares(store).map(x => partnerName(x, user.id)).join(', ') + ' ›' : '›'}</small></button><button class="setrow" onClick=${() => goTab('loans')}><span>Prestiti</span><small>${allLoans(store).filter(l => !l.closed).length ? allLoans(store).filter(l => !l.closed).length + ' aperti ›' : '›'}</small></button><button class="setrow" onClick=${() => { store.setSettings({ guide: 'show' }); window.scrollTo(0, 0); }}><span>Guida iniziale</span><small>rivedi ›</small></button></div>
     <div class="sec">Pagamenti con POS</div>
     <div class="card"><p class="hint" style="margin-top:0">Le condizioni del tuo contratto POS. Vengono proposte in automatico quando segni un incasso con POS.</p>
       <div class="two"><${AmountField} label="Commissione %" value=${pct} onInput=${setPct} /><${AmountField} label="Costo fisso (€)" value=${fix} onInput=${setFix} /></div>
@@ -1793,10 +1793,10 @@ function GroupPick({ store, value, onChange }) {
   if (!store.st.split && !act.length) return null;
   const known = !value || act.some(x => value === 's:' + x.id) || pr.some(p => value === 'p:' + projKey(p));
   return html`<label class="f"><span>Spesa condivisa</span><select class="i" value=${value} onChange=${e => { const v = e.target.value; if (v === 'new') e.target.value = value; onChange(v); }}><option value="">Non condivisa</option>
-    ${pr.length > 0 && html`<optgroup label="Progetti">${pr.map(p => html`<option value=${'p:' + projKey(p)}>${p.icon} ${p.name}</option>`)}</optgroup>`}
-    ${store.st.split && html`<option value="new">+ Nuovo progetto…</option>`}
-    ${act.length > 0 && html`<optgroup label="Senza progetto">${act.map(x => html`<option value=${'s:' + x.id}>Con ${partnerName(x, store.uid)}</option>`)}</optgroup>`}
-    ${!known && html`<option value=${value}>${value.startsWith('p:') ? 'Progetto non più disponibile' : 'Condivisione chiusa'}</option>`}</select></label>`;
+    ${pr.length > 0 && html`<optgroup label="Spese di gruppo">${pr.map(p => html`<option value=${'p:' + projKey(p)}>${p.icon} ${p.name}</option>`)}</optgroup>`}
+    ${store.st.split && html`<option value="new">+ Nuova spesa di gruppo…</option>`}
+    ${act.length > 0 && html`<optgroup label="Ogni mese">${act.map(x => html`<option value=${'s:' + x.id}>Con ${partnerName(x, store.uid)}</option>`)}</optgroup>`}
+    ${!known && html`<option value=${value}>${value.startsWith('p:') ? 'Spesa di gruppo non più disponibile' : 'Condivisione chiusa'}</option>`}</select></label>`;
 }
 
 // ---------- spese condivise: invito ----------
@@ -1825,12 +1825,13 @@ function ShareInvite({ store, user, onDone }) {
 }
 
 // ---------- spese condivise: finestra ----------
-function Shared({ store, user, openTx }) {
+// Senza shareId mostra inviti ed elenco (children); con shareId le spese mese per mese con quella persona
+function Shared({ store, user, openTx, shareId, onBack, children }) {
   const uid = user.id, d = store.data, all = store.shares;
   const act = all.filter(x => x.status === 'active');
   const incoming = all.filter(x => x.status === 'pending' && x.owner_id !== uid);
   const outgoing = all.filter(x => x.status === 'pending' && x.owner_id === uid);
-  const [sel, setSel] = useState(''), cur = act.find(x => x.id === sel) || act[0];
+  const cur = act.find(x => x.id === shareId);
   const kOS = 'fz2:oshare:' + uid;
   const [other, setOther] = useState(() => lsGet(kOS) || {}), [loading, setLoading] = useState(false), [err, setErr] = useState('');
   const [ym, setYm] = useState(ymOf(todayIso())), [mode, setMode] = useState('month');
@@ -1867,7 +1868,7 @@ function Shared({ store, user, openTx }) {
     if (!confirm(msg)) return;
     const { error } = await sb.from('shares').delete().eq('id', s.id);
     if (error) return alert('Operazione non riuscita: ' + (error.message || error));
-    setSel(''); store.loadShares();
+    onBack?.(); store.loadShares();
   };
 
   const inPeriod = t => mode === 'month' ? ymOf(t.date) === ym : String(t.date).startsWith(year);
@@ -1878,23 +1879,23 @@ function Shared({ store, user, openTx }) {
     return [...mine, ...theirs].filter(inPeriod).sort((a, b) => b.date.localeCompare(a.date) || String(b.updated_at || '').localeCompare(String(a.updated_at || '')));
   }, [store.st.version, cur?.id, other, ym, mode]);
 
-  const pendingBlock = html`
-    ${incoming.length > 0 && html`<div class="sec">Inviti ricevuti</div>${incoming.map(s => html`<div class="card" style="margin-bottom:8px">
+  const incomingBlock = html`${incoming.length > 0 && html`<div class="sec">Inviti ricevuti</div>${incoming.map(s => html`<div class="card" style="margin-bottom:8px">
       <div><b>${s.owner_name}</b> ti invita a condividere alcune spese.</div>
       <p class="hint">Vedrete entrambi solo le spese che ognuno segna come condivise. Il resto dei vostri conti resta privato.</p>
       <label class="f"><span>Il tuo nome (come ti vedrà)</span><input class="i" value=${accName} onInput=${e => setAccName(e.target.value)} /></label>
       <button class="btn" onClick=${() => accept(s)}>Accetta</button>
-      <button class="linkbtn" style="margin-top:10px" onClick=${() => remove(s, 'Rifiutare l’invito di ' + s.owner_name + '?')}>Rifiuta</button></div>`)}`}
-    ${outgoing.length > 0 && html`<div class="sec">Inviti in attesa</div><div class="list">${outgoing.map(s => html`<div class="row ro"><div class="mid"><div class="t">${s.member_email}</div><div class="s">deve ancora accettare dalla scheda Condivise</div></div>
+      <button class="linkbtn" style="margin-top:10px" onClick=${() => remove(s, 'Rifiutare l’invito di ' + s.owner_name + '?')}>Rifiuta</button></div>`)}<div style="height:14px"></div>`}`;
+  const outgoingBlock = html`${outgoing.length > 0 && html`<div class="sec">Inviti in attesa</div><div class="list">${outgoing.map(s => html`<div class="row ro"><div class="mid"><div class="t">${s.member_email}</div><div class="s">deve ancora accettare dalla scheda Condivise</div></div>
       <button class="linkbtn" onClick=${() => remove(s, 'Annullare l’invito a ' + s.member_email + '?')}>Annulla</button></div>`)}</div>`}`;
 
   const inviteBlock = inviting ? html`<div class="sec">Nuova condivisione</div><${ShareInvite} store=${store} user=${user} onDone=${() => setInviting(false)} />`
     : html`<button class="btn sec2" onClick=${() => setInviting(true)}>+ Condividi con un’altra persona</button>`;
 
   if (!cur) return html`<div>
-    ${pendingBlock}
-    ${!incoming.length && !outgoing.length && html`<div class="empty">Qui vedi le spese che dividi con un’altra persona, per esempio casa, bollette o spesa. Ognuno segna le proprie come condivise e qui trovate insieme chi ha pagato cosa.</div>`}
+    ${incomingBlock}
+    ${children}
     ${inviteBlock}
+    ${outgoingBlock}
     <button class="linkbtn" style="margin-top:14px" onClick=${refresh}>Aggiorna</button>
   </div>`;
 
@@ -1907,7 +1908,8 @@ function Shared({ store, user, openTx }) {
   const periodLabel = mode === 'month' ? monthLabel(ym) : 'Anno ' + year;
 
   return html`<div>
-    ${act.length > 1 && html`<div class="chips" style="margin-bottom:12px">${act.map(x => html`<button class=${'chip' + (x.id === cur.id ? ' on' : '')} onClick=${() => setSel(x.id)}>Con ${partnerName(x, uid)}</button>`)}</div>`}
+    <button class="linkbtn" onClick=${onBack}>‹ Tutte le condivise</button>
+    <div class="month" style="margin-top:6px"><h2 style="text-transform:none">Con ${him}</h2></div>
     <div class="month"><button class="iconbtn" aria-label="Indietro" onClick=${() => setYm(addMonths(ym, mode === 'month' ? -1 : -12))}>‹</button><h2>${periodLabel}</h2><button class="iconbtn" aria-label="Avanti" onClick=${() => setYm(addMonths(ym, mode === 'month' ? 1 : 12))}>›</button></div>
     <div class="seg" style="margin-bottom:12px"><button class=${mode === 'month' ? 'on' : ''} onClick=${() => setMode('month')}>Mese</button><button class=${mode === 'year' ? 'on' : ''} onClick=${() => setMode('year')}>Anno</button></div>
     <div class="who num"><div><small>${me}</small><b>${eur(tMe)}</b></div><div><small>${him}</small><b>${eur(tHim)}</b></div></div>
@@ -1927,9 +1929,7 @@ function Shared({ store, user, openTx }) {
         })}</div>`)}
     <p class="hint">Puoi modificare solo le tue spese. Quelle di ${him} le vedi in sola lettura: il resto dei vostri conti resta privato.</p>
     <button class="linkbtn" onClick=${refresh}>${loading ? 'Aggiornamento…' : 'Aggiorna'}</button>
-    ${pendingBlock}
-    ${inviteBlock}
-    <button class="linkbtn" style="margin-top:18px;color:var(--out)" onClick=${() => remove(cur, 'Chiudere la condivisione con ' + him + '? Nessuna spesa viene cancellata: semplicemente non vedrete più quelle dell’altro, né i progetti creati dall’altra persona.')}>Chiudi la condivisione con ${him}</button>
+    <button class="linkbtn" style="display:block;margin-top:18px;color:var(--out)" onClick=${() => remove(cur, 'Chiudere la condivisione con ' + him + '? Nessuna spesa viene cancellata: semplicemente non vedrete più quelle dell’altro, né le spese di gruppo create dall’altra persona.')}>Chiudi la condivisione con ${him}</button>
   </div>`;
 }
 
@@ -2018,7 +2018,7 @@ function ProjectForm({ store, project, onClose, onSaved }) {
   const drop = m => {
     if (!m.fresh) {
       const k = projKey(project), used = [...live(store.data.split_items), ...store.otherItems].some(i => !i.deleted && itemKey(i) === k && (i.payer === m.id || Number(i.parts?.[m.id]) > 0));
-      if (used) return setErr(`${m.name} compare già in qualche spesa: per toglierla dal progetto, prima modifica quelle spese.`);
+      if (used) return setErr(`${m.name} compare già in qualche spesa: per toglierla, prima modifica quelle spese.`);
     }
     setErr(''); setPpl(ppl.filter(x => x.id !== m.id));
   };
@@ -2039,8 +2039,8 @@ function ProjectForm({ store, project, onClose, onSaved }) {
     if (!store.data.settings.share_name) store.setSettings({ share_name: mine });
     onSaved?.(projKey(p)); onClose();
   };
-  const del = () => { if (!confirm('Eliminare il progetto “' + project.name + '” per tutti? I movimenti nei conti restano, ma le ripartizioni non si vedranno più. Se è solo finito, segnalo come concluso.')) return; store.upsert('split_projects', { ...project, deleted: true }); onSaved?.(''); onClose(); };
-  return html`<${Sheet} title=${isNew ? 'Nuovo progetto' : 'Modifica progetto'} onClose=${onClose}>
+  const del = () => { if (!confirm('Eliminare “' + project.name + '” per tutti? I movimenti nei conti restano, ma le ripartizioni non si vedranno più. Se è solo finita, segnala come conclusa.')) return; store.upsert('split_projects', { ...project, deleted: true }); onSaved?.(''); onClose(); };
+  return html`<${Sheet} title=${isNew ? 'Nuova spesa di gruppo' : 'Modifica spesa di gruppo'} onClose=${onClose}>
     <label class="f"><span>Motivo</span><input class="i" value=${name} onInput=${e => setName(e.target.value)} placeholder="Es. Viaggio a Lisbona, compleanno di Anna…" /></label>
     <div class="chips" style="margin-top:10px">${PROJ_ICONS.map(x => html`<button type="button" class=${'chip' + (icon === x ? ' on' : '')} aria-label=${'Icona ' + x} aria-pressed=${icon === x} onClick=${() => setIcon(x)}>${x}</button>`)}</div>
     <div class="sec">Chi partecipa</div>
@@ -2051,11 +2051,11 @@ function ProjectForm({ store, project, onClose, onSaved }) {
         ${act.filter(s => s.id === m.share_id || freeShares.includes(s)).map(s => html`<option value=${s.id}>Sì, è ${partnerName(s, uid)}</option>`)}${m.share_id && !act.some(s => s.id === m.share_id) ? html`<option value=${m.share_id}>Condivisione chiusa</option>` : null}</select></label>`}
       ${m.fresh && html`<${AmountField} label="Ha già pagato (facoltativo)" value=${m.paid} onInput=${v => upd(m.id, { paid: v })} />`}</div>`)}
     <div class="chips" style="margin-top:10px"><button type="button" class="chip add" onClick=${() => add({})}>+ Aggiungi persona</button>${freeShares.map(s => html`<button type="button" class="chip" onClick=${() => add({ share_id: s.id, name: partnerName(s, uid) })}>+ ${partnerName(s, uid)}</button>`)}</div>
-    <p class="hint">Le persone non devono avere l’app: basta il nome. Chi è collegato alla sua app vede tutto il progetto e può aggiungere le proprie spese. Quanto “ha già pagato” viene diviso in parti uguali fra tutti.</p>
-    ${!isNew && html`<label class="check"><input type="checkbox" checked=${closed} onChange=${e => setClosed(e.target.checked)} />Progetto concluso</label>`}
+    <p class="hint">Le persone non devono avere l’app: basta il nome. Chi è collegato alla sua app vede tutte queste spese e può aggiungere le proprie spese. Quanto “ha già pagato” viene diviso in parti uguali fra tutti.</p>
+    ${!isNew && html`<label class="check"><input type="checkbox" checked=${closed} onChange=${e => setClosed(e.target.checked)} />Conclusa</label>`}
     ${err && html`<div class="err" role="alert">${err}</div>`}
-    <button class="btn" onClick=${save}>${isNew ? 'Crea progetto' : 'Salva modifiche'}</button>
-    ${!isNew && html`<button class="btn danger" onClick=${del}>Elimina progetto</button>`}
+    <button class="btn" onClick=${save}>${isNew ? 'Crea' : 'Salva modifiche'}</button>
+    ${!isNew && html`<button class="btn danger" onClick=${del}>Elimina</button>`}
   <//>`;
 }
 
@@ -2074,7 +2074,7 @@ function ItemForm({ store, v, onClose }) {
     store.upsert('split_items', { ...it, id: it.id || uuid(), project_owner: p.user_id, project_id: p.id, kind: pay ? 'pay' : 'expense', payer, amount: round2(a), date, note: note.trim() || null, mode: pay ? 'eq' : draft.mode, parts: r.parts, deleted: false });
     onClose();
   };
-  const del = () => { if (confirm(pay ? 'Eliminare questo rimborso?' : 'Eliminare questa spesa dal progetto?')) { store.upsert('split_items', { ...it, deleted: true }); onClose(); } };
+  const del = () => { if (confirm(pay ? 'Eliminare questo rimborso?' : 'Eliminare questa spesa?')) { store.upsert('split_items', { ...it, deleted: true }); onClose(); } };
   const who = (val, set, label) => html`<label class="f"><span>${label}</span><select class="i" value=${val} onChange=${e => set(e.target.value)}><option value="" disabled>Scegli</option>${p.members.map(m => html`<option value=${m.id}>${m.name}</option>`)}</select></label>`;
   return html`<${Sheet} title=${pay ? 'Rimborso' : isNew ? 'Spesa di un’altra persona' : 'Modifica spesa'} onClose=${onClose}>
     <p class="hint">${p.icon} ${p.name}</p>
@@ -2083,30 +2083,16 @@ function ItemForm({ store, v, onClose }) {
     <label class="f"><span>Data</span><input class="i" type="date" value=${date} onInput=${e => setDate(e.target.value)} onChange=${e => setDate(e.target.value)} /></label>
     <label class="f"><span>${pay ? 'Nota (facoltativa)' : 'Per cosa'}</span><input class="i" value=${note} onInput=${e => setNote(e.target.value)} placeholder=${pay ? 'Es. bonifico' : 'Es. benzina, cena, biglietti…'} /></label>
     ${!pay && html`<${PartsEditor} p=${p} draft=${draft} setDraft=${setDraft} amount=${a} />`}
-    <p class="hint">Vale solo per i conteggi del progetto: i saldi dei tuoi conti non cambiano.</p>
+    <p class="hint">Vale solo per questi conteggi: i saldi dei tuoi conti non cambiano.</p>
     ${err && html`<div class="err" role="alert">${err}</div>`}
     <button class="btn" onClick=${save}>${isNew ? 'Aggiungi' : 'Salva modifiche'}</button>
     ${!isNew && html`<button class="btn danger" onClick=${del}>Elimina</button>`}
   <//>`;
 }
 
-// ---------- progetti: elenco e dettaglio ----------
+// ---------- spesa di gruppo: dettaglio ----------
 const balText = c => c > 0 ? 'deve ricevere' : c < 0 ? 'deve dare' : 'in pari';
-function Projects({ store, openTx, openSheet, goShares }) {
-  const [sel, setSel] = useState(''), list = allProjects(store), p = sel && findProject(store, sel);
-  const invites = store.shares.filter(x => x.status === 'pending' && x.owner_id !== store.uid).length;
-  useEffect(() => { store.loadShares().catch(() => {}); }, [store.st.online]);
-  if (!store.st.split) return html`<div class="empty">I progetti si attivano dopo il primo aggiornamento con il server. Se sei online e questo avviso resta, manca l’aggiornamento del database.</div>`;
-  const edit = x => openSheet({ k: 'project', v: x, saved: setSel });
-  if (!p) return html`<div>
-    ${invites > 0 && html`<button class="banner" onClick=${goShares}><span>Hai un invito a condividere le spese</span><span>›</span></button>`}
-    ${list.length === 0 ? html`<div class="empty">Crea un progetto per un viaggio, un compleanno o una cena: segni chi ha pagato cosa e l’app calcola chi deve dare quanto a chi. Gli altri possono anche non avere Finanze.</div>`
-      : html`<div class="list">${list.map(x => { const its = projItems(store, x), s = projStats(x, its), b = s.by[meIn(x, store)]?.bal || 0; return html`<button key=${projKey(x)} class="row" onClick=${() => { setSel(projKey(x)); window.scrollTo(0, 0); }}><span aria-hidden="true" style="font-size:1.4rem">${x.icon}</span>
-        <div class="mid"><div class="t">${x.name}${x.closed ? html`<span class="tag">concluso</span>` : null}</div><div class="s num">${x.members.length} persone, ${eur(s.total)} in tutto</div></div>
-        <div class="amt num"><div class=${b > 0 ? 'in' : b < 0 ? 'out' : 'mut'}>${b ? eur(Math.abs(b) / 100) : its.length ? 'in pari' : '–'}</div>${b ? html`<div class="s" style="font-weight:400">${b > 0 ? 'da ricevere' : 'da dare'}</div>` : null}</div></button>`; })}</div>`}
-    <button class="btn" onClick=${() => edit({})}>+ Nuovo progetto</button>
-  </div>`;
-
+function GroupView({ store, p, openTx, openSheet, onSaved, onBack }) {
   const items = projItems(store, p), s = projStats(p, items), me = meIn(p, store), mine = p.user_id === store.uid, nm = id => memberName(p, id);
   const days = []; for (const t of items) { const last = days[days.length - 1]; if (last && last.date === t.date) last.items.push(t); else days.push({ date: t.date, items: [t] }); }
   const settle = m => openSheet({ k: 'item', v: { project: p, item: { kind: 'pay', payer: m.from, parts: { [m.to]: 1 }, amount: m.amount } } });
@@ -2116,8 +2102,8 @@ function Projects({ store, openTx, openSheet, goShares }) {
   };
   const open = t => { const tx = String(t.id).startsWith('tx:') && store.data.transactions[t.id.slice(3)]; if (tx) openTx(tx); else openSheet({ k: 'item', v: { project: p, item: t } }); };
   return html`<div>
-    <button class="linkbtn" onClick=${() => setSel('')}>‹ Tutti i progetti</button>
-    <div class="month" style="margin-top:6px"><h2 style="text-transform:none">${p.icon} ${p.name}${p.closed ? html`<span class="tag">concluso</span>` : null}</h2>${mine && html`<button class="linkbtn" onClick=${() => edit(p)}>Modifica</button>`}</div>
+    <button class="linkbtn" onClick=${onBack}>‹ Tutte le condivise</button>
+    <div class="month" style="margin-top:6px"><h2 style="text-transform:none">${p.icon} ${p.name}${p.closed ? html`<span class="tag">conclusa</span>` : null}</h2>${mine && html`<button class="linkbtn" onClick=${() => openSheet({ k: 'project', v: p, saved: onSaved })}>Modifica</button>`}</div>
     <div class="card"><div class="hint" style="margin:0">Speso in tutto</div><div class="loanbig num">${eur(s.total)}</div>
       ${me && s.by[me] && html`<div class="hint num">Tu hai pagato ${eur(s.by[me].paid / 100)}, la tua quota è ${eur(s.by[me].due / 100)}.</div>`}</div>
     ${!p.closed && html`<div class="two"><button class="btn" style="margin-top:12px" onClick=${() => openTx({ kind: 'expense', project: projKey(p) })}>+ Ho pagato io</button><button class="btn sec2" style="margin-top:12px" onClick=${() => openSheet({ k: 'item', v: { project: p } })}>+ Pagato da altri</button></div>`}
@@ -2139,14 +2125,25 @@ function Projects({ store, openTx, openSheet, goShares }) {
   </div>`;
 }
 
-// ---------- scheda Condivise: progetti e spese senza progetto ----------
+// ---------- scheda Condivise: un solo elenco ----------
+// sel: '' elenco, 'p:<chiave>' spesa di gruppo, 's:<id>' spese mese per mese con una persona
 function SharedTab({ store, user, openTx, openSheet }) {
-  const act = activeShares(store), [view, setView] = useState(store.st.split || !act.length ? 'proj' : 'share');
-  return html`<div>
-    <div class="seg" style="margin-bottom:14px"><button class=${view === 'proj' ? 'on' : ''} onClick=${() => setView('proj')}>Progetti</button><button class=${view === 'share' ? 'on' : ''} onClick=${() => setView('share')}>Senza progetto</button></div>
-    ${view === 'proj' ? html`<${Projects} store=${store} openTx=${openTx} openSheet=${openSheet} goShares=${() => setView('share')} />`
-      : html`<${Shared} store=${store} user=${user} openTx=${openTx} />${act.length > 0 && html`<button class="fab" onClick=${() => openTx({ kind: 'expense', share_id: act.length === 1 ? act[0].id : null })}>+ Movimento</button>`}`}
-  </div>`;
+  const [sel, setSel] = useState(''), act = activeShares(store), split = store.st.split;
+  const go = v => { setSel(v); window.scrollTo(0, 0); }, back = () => go(''), saved = k => go(k ? 'p:' + k : '');
+  useEffect(() => { store.loadShares().catch(() => {}); }, [store.st.online]);
+  const p = split && sel.startsWith('p:') && findProject(store, sel.slice(2)), share = sel.startsWith('s:') && act.find(x => 's:' + x.id === sel);
+  if (p) return html`<${GroupView} key=${sel} store=${store} p=${p} openTx=${openTx} openSheet=${openSheet} onSaved=${saved} onBack=${back} />`;
+  if (share) return html`<div key=${sel}><${Shared} store=${store} user=${user} openTx=${openTx} shareId=${share.id} onBack=${back} /><button class="fab" onClick=${() => openTx({ kind: 'expense', share_id: share.id })}>+ Movimento</button></div>`;
+  const list = split ? allProjects(store) : [], open = list.filter(x => !x.closed), closed = list.filter(x => x.closed);
+  const row = x => { const its = projItems(store, x), s = projStats(x, its), b = s.by[meIn(x, store)]?.bal || 0; return html`<button key=${projKey(x)} class="row" onClick=${() => go('p:' + projKey(x))}><span aria-hidden="true" style="font-size:1.4rem">${x.icon}</span>
+    <div class="mid"><div class="t">${x.name}${x.closed ? html`<span class="tag">conclusa</span>` : null}</div><div class="s num">${x.members.length} persone, ${eur(s.total)} in tutto</div></div>
+    <div class="amt num"><div class=${b > 0 ? 'in' : b < 0 ? 'out' : 'mut'}>${b ? eur(Math.abs(b) / 100) : its.length ? 'in pari' : '–'}</div>${b ? html`<div class="s" style="font-weight:400">${b > 0 ? 'da ricevere' : 'da dare'}</div>` : null}</div></button>`; };
+  return html`<${Shared} key="list" store=${store} user=${user} openTx=${openTx}>
+    ${list.length + act.length === 0 ? html`<div class="empty">Dividi le spese di un viaggio, un compleanno o una cena: segni chi ha pagato cosa e l’app calcola chi deve dare quanto a chi. Gli altri possono anche non avere Finanze.</div>`
+      : html`<div class="list">${open.map(row)}${act.map(x => html`<button key=${x.id} class="row" onClick=${() => go('s:' + x.id)}><span aria-hidden="true" style="font-size:1.4rem">👤</span><div class="mid"><div class="t">Con ${partnerName(x, store.uid)}</div><div class="s">spese di ogni mese</div></div><span class="mut" aria-hidden="true">›</span></button>`)}${closed.map(row)}</div>`}
+    ${split ? html`<button class="btn" onClick=${() => openSheet({ k: 'project', v: {}, saved })}>+ Nuova spesa di gruppo</button>`
+      : html`<p class="hint">Le spese di gruppo si attivano dopo il primo aggiornamento con il server.</p>`}
+  <//>`;
 }
 
 // ---------- prestiti: scelta del conto (anche nessuno) ----------
